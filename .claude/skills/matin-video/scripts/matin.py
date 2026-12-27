@@ -28,17 +28,21 @@ INLINE = re.compile(r"\{([^|}]*)\|([^}]*)\}")  # {474|четыреста сем�
 # ---------------------------------------------------------------- дауыс
 def piper_paths():
     os.makedirs(PIPER_DIR, exist_ok=True)
-    if not PIPER_MODEL.startswith("kk_"):
-        m = os.path.join(PIPER_DIR, PIPER_MODEL + ".onnx")
-        if not os.path.exists(m) or not os.path.exists(m + ".json"):
-            import io, tarfile
-            print("дауыс моделі жүктелуде: " + PIPER_MODEL)
-            raw = urllib.request.urlopen(SHERPA_URL % PIPER_MODEL, timeout=300).read()
-            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:bz2") as tf:
-                for suf in (".onnx.json", ".onnx"):
-                    data = tf.extractfile("vits-piper-%s/%s%s" % (PIPER_MODEL, PIPER_MODEL, suf)).read()
-                    open(os.path.join(PIPER_DIR, PIPER_MODEL + suf), "wb").write(data)
+    m = os.path.join(PIPER_DIR, PIPER_MODEL + ".onnx")
+    if os.path.exists(m) and os.path.exists(m + ".json"):
         return m, m + ".json"
+    try:  # алдымен GitHub релизі (бұлтта huggingface жабық болуы мүмкін)
+        import io, tarfile
+        print("дауыс моделі жүктелуде: " + PIPER_MODEL)
+        raw = urllib.request.urlopen(SHERPA_URL % PIPER_MODEL, timeout=300).read()
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:bz2") as tf:
+            for suf in (".onnx.json", ".onnx"):
+                data = tf.extractfile("vits-piper-%s/%s%s" % (PIPER_MODEL, PIPER_MODEL, suf)).read()
+                open(os.path.join(PIPER_DIR, PIPER_MODEL + suf), "wb").write(data)
+        return m, m + ".json"
+    except Exception:
+        if not PIPER_MODEL.startswith("kk_"):
+            raise
     m = os.path.join(PIPER_DIR, PIPER_MODEL + ".onnx")
     c = m + ".json"
     for path, url in ((m, PIPER_URL + PIPER_MODEL + ".onnx"), (c, PIPER_URL + PIPER_MODEL + ".onnx.json")):
@@ -278,7 +282,7 @@ def cmd_voice(a):
         txt = strip_stars(sc.get("speak") or sc.get("tts") or sc["text"])  # speak/tts: дауысқа арналған оқылуы (Claude → Клод)
         if eng == "elevenlabs":
             heard = tts_eleven(txt, wp, vc["voice_id"], vc.get("model", "eleven_v3"), vc.get("speed", 1.0))
-        elif not PIPER_MODEL.startswith("kk_"):
+        elif not PIPER_MODEL.startswith("kk_") or any(INLINE.search(x["text"]) for x in plan["scenes"]):
             heard = tts_piper_timed(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0))
         else:
             heard = tts_piper(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0))
