@@ -57,13 +57,25 @@ def piper_speakers():
     return sorted(((v, k) for k, v in mp.items()))
 
 
-def tts_piper(text, out_wav, speaker=0, speed=1.0):
+def tts_piper(text, out_wav, speaker=0, speed=1.0, pause=0.0):
     from piper import SynthesisConfig
     v, _ = piper_voice()
     cfg = SynthesisConfig(speaker_id=int(speaker), length_scale=1.0 / float(speed or 1.0))
+    # сөйлем-сөйлеммен оқимыз: әр сөйлемнің нақты ұзақтығы субтитр уақытын дәл береді
+    words, t = [], 0.0
     with wave.open(out_wav, "wb") as wf:
-        v.synthesize_wav(text, wf, syn_config=cfg)
-    return None  # сөз уақыты кейін есептеледі
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(v.config.sample_rate)
+        for sent in re.split(r"(?<=[.?!])\s+", text.strip()):
+            pcm = b"".join(c.audio_int16_bytes for c in v.synthesize(sent, syn_config=cfg))
+            dur = len(pcm) / 2 / v.config.sample_rate
+            toks = [{"w": w, "a": False} for w in sent.split() if re.search(r"\w", w)]
+            words += [dict(w, s=w["s"] + t, e=w["e"] + t) for w in M.spread_words(toks, [[0.05, max(0.2, dur - 0.1)]])]
+            gap = b"\0\0" * int(pause * v.config.sample_rate)
+            wf.writeframes(pcm + gap)
+            t += dur + pause
+    return words
 
 
 def tts_eleven(text, out_wav, voice_id, model="eleven_v3", speed=1.0):
@@ -220,7 +232,8 @@ def cmd_voice(a):
         if eng == "elevenlabs":
             heard = tts_eleven(txt, wp, vc["voice_id"], vc.get("model", "eleven_v3"), vc.get("speed", 1.0))
         else:
-            heard = tts_piper(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0))
+            est = tts_piper(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0), vc.get("pause", 0.0))
+            heard = M.whisper_words(wp, plan.get("lang", "kk"), "small") or est
         dur, sr = wav_info(wp)
         tmpf = os.path.join(wd, "t.txt")
         open(tmpf, "w", encoding="utf-8").write(sc["text"])
@@ -670,12 +683,14 @@ def make_sfx(plan, tl, path):
             out[i:i + L] += s[:L]
 
     def pop(t, vol=0.2):
+        vol *= 0.4 if plan.get("calm") else 1
         L = int(0.09 * sr)
         x = np.arange(L) / sr
         f = 1300 * np.exp(-x * 18) + 500
         add(t * sr, np.sin(2 * np.pi * np.cumsum(f) / sr) * np.exp(-x * 45) * vol)
 
     def whoosh(t, vol=0.14):
+        vol *= 0.4 if plan.get("calm") else 1
         L = int(0.5 * sr)
         x = np.linspace(0, 1, L)
         s = np.convolve(rng.standard_normal(L), np.ones(30) / 30, "same") * np.exp(-((x - 0.55) ** 2) / 0.04)
@@ -694,7 +709,7 @@ def make_sfx(plan, tl, path):
                 pop(it["_t"], 0.24)
         if sc.get("kind") == "hook":
             kw = [w["s"] for w in t["words"] if w.get("a")]
-            if kw:  # «гүрс» — төмен соққы
+            if kw and not plan.get("calm"):  # «гүрс» — төмен соққы
                 L = int(0.6 * sr)
                 x = np.arange(L) / sr
                 add(kw[0] * sr, np.sin(2 * np.pi * (45 + 90 * np.exp(-x * 25)) * x) * np.exp(-x * 6) * 0.55)
@@ -790,7 +805,10 @@ def cmd_render(a):
 
 def cmd_oblozhka(a):
     plan, name, wd, tl = load_all(a.plan)
-    import tech
+    if plan.get("look") == "altyn":
+        import altyn as tech
+    else:
+        import tech
     os.makedirs(M.DIRS["out"] if "out" in M.DIRS else "Дайын", exist_ok=True)
     out = os.path.join("Дайын", name + "_обложка.jpg")
     print("обложка: " + tech.render_cover(plan, tl, out))

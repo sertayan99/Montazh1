@@ -154,6 +154,36 @@ def icon_strokes(name):
               (_ln((0.13, 0.64), (0.87, 0.64)), g, 0.5), (_ln((0.13, 0.64), (0.42, 0.64)), "w", 0.9), (_arc(0.42, 0.64, 0.02), "w", 0.9),
               (_ln((0.2, 0.95), (0.36, 0.95), (0.36, 0.88), (0.52, 0.88), (0.52, 0.81), (0.68, 0.81), (0.68, 0.76)), g, 0.8)]
         S += [(p, g, 0.8) for p in _arrow(0.72, 0.95, 0.86, 0.79, 0.04)]
+    elif name == "scales":
+        S += [(_ln((0.5, 0.12), (0.5, 0.86)), g, 1.0), (_ln((0.32, 0.88), (0.68, 0.88)), g, 1.1), (_arc(0.5, 0.1, 0.035), g, 0.8),
+              (_ln((0.16, 0.24), (0.84, 0.24)), g, 1.0)]
+        for x in (0.18, 0.82):
+            S += [(_ln((x - 0.14, 0.58), (x, 0.24), (x + 0.14, 0.58)), g, 0.6),
+                  (np.concatenate([_arc(x, 0.58, 0.15, 0.11, 0, 180), [(x + 0.15, 0.58)]]), g, 1.0)]
+    elif name == "mind":
+        c = [(0.36, 0.93), (0.36, 0.78), (0.24, 0.77), (0.21, 0.70), (0.22, 0.62), (0.13, 0.58), (0.20, 0.44)]
+        S += [(np.concatenate([np.array(c), _arc(0.51, 0.40, 0.32, 0.32, 172, 390), [(0.74, 0.68), (0.72, 0.93)]]), g, 1.0),
+              (_spark(0.51, 0.40, 0.17), g, 0.9), (_spark(0.67, 0.27, 0.05), g, 0.6), (_spark(0.37, 0.53, 0.04), g, 0.5)]
+    elif name == "star8":
+        for R, wd in ((0.42, 1.0), (0.30, 0.6)):
+            for o in (0, 45):
+                a = np.radians(np.arange(4) * 90 + o)
+                S.append((_closed(*[(0.5 + R * math.cos(v), 0.5 + R * math.sin(v)) for v in a]), g, wd))
+        S += [(_arc(0.5, 0.5, 0.13), g, 0.8), (_arc(0.5, 0.5, 0.47), g, 0.4)]
+    elif name == "book":
+        for m in (1, -1):
+            x = lambda v: 0.5 + m * v
+            top = _bezier((x(0), 0.30), (x(0.2), 0.16), (x(0.42), 0.25))
+            bot = _bezier((x(0.42), 0.76), (x(0.2), 0.67), (x(0), 0.81))
+            S.append((np.concatenate([top, bot]), g, 1.0))
+            for y in (0.36, 0.45, 0.54, 0.63):
+                S.append((_bezier((x(0.07), y), (x(0.2), y - 0.08), (x(0.35), y - 0.03)), g, 0.45))
+        S.append((_ln((0.5, 0.30), (0.5, 0.81)), g, 0.9))
+    elif name == "people":
+        for x, y, k in ((0.5, 0.30, 1.0), (0.2, 0.40, 0.75), (0.8, 0.40, 0.75)):
+            S += [(_arc(x, y, 0.11 * k), g, k), (np.concatenate([_arc(x, y + 0.42 * k, 0.17 * k, 0.24 * k, 180, 360), [(x - 0.17 * k, y + 0.42 * k)]]), g, k)]
+    elif name == "bookmark":
+        S.append((_closed((0.28, 0.1), (0.72, 0.1), (0.72, 0.9), (0.5, 0.7), (0.28, 0.9)), g, 1.0))
     return S
 
 
@@ -317,6 +347,8 @@ def ornament_layer():
 
 # ---------------------------------------------------------------- фон
 BGS = {
+    "charcoal": ((34, 31, 28), (12, 11, 10), (120, 88, 40)),
+    "olive": ((44, 44, 30), (15, 15, 11), (128, 118, 68)),
     "navy": ((10, 22, 52), (2, 6, 18), (60, 110, 200)),
     "warm": ((48, 20, 8), (12, 5, 3), (230, 110, 30)),
     "teal": ((18, 110, 125), (4, 40, 50), (120, 230, 235)),
@@ -331,6 +363,8 @@ class Renderer:
         chips = plan.get("chips", [])
         self.chips = chips
         for sc, t in zip(plan["scenes"], tl["scenes"]):
+            for w in t["words"]:
+                w["w"] = re.sub(r"(?<=\w)—$", " —", w["w"])
             s = {"sc": sc, "tl": t, "kind": sc.get("kind", "say"), "items": t["words"], "cache": {}}
             hl = set()
             for it in sc.get("items", []):
@@ -347,6 +381,7 @@ class Renderer:
             kws = [w["s"] for w in t["words"] if w.get("a")]
             s["kw_t"] = kws[0] if kws else t["s"] + 1.0
             self.scenes.append(s)
+        self.calm = bool(plan.get("calm"))
         self.speech_end = tl["scenes"][-1]["speech_e"]
         self.orn = ornament_layer()
         self.sw, self.sh = 216, 384
@@ -402,6 +437,10 @@ class Renderer:
                 k = M.ease((t - (st - 0.3)) / 0.6)
                 img = self.bg_small(pk, t) * (1 - k) + img * k
         big = cv2.resize(img, (W, H), interpolation=cv2.INTER_CUBIC)
+        if kind in ("charcoal", "olive"):  # баяу жарық сәулелері
+            u = self.gx * 0.9 + self.gy * 0.55
+            ray = np.clip(np.sin(u * 9 + t * 0.10) * np.sin(u * 23 - t * 0.07), 0, 1) * np.clip(1 - self.gy * 1.3, 0, 1)
+            big += cv2.resize(cv2.GaussianBlur(ray.astype(np.float32), (0, 0), 5), (W, H))[:, :, None] * np.array([26, 48, 66], np.float32)
         fr = np.clip(big + self.grain, 0, 255).astype(np.uint8)
         night = kind == "night"
         if night:
@@ -463,11 +502,40 @@ class Renderer:
             self.icon_final[key] = lay
         return lay
 
+    def title(self, fr, s, t, y, dy, al):
+        """Сахна тақырыбы (sc["title"]) — ірі ақ жазу, астында алтын сызық."""
+        if not s["sc"].get("title"):
+            return
+        im = self.cached(s, "title", lambda: text_block([{"w": w} for w in s["sc"]["title"].split()], 99, 78, 860))
+        self.blend(fr, im, (W - im[1].shape[1]) / 2, y + dy, al)
+        k = M.ease((t - s["tl"]["s"]) / 0.8)
+        yy = int(y + im[1].shape[0] + 4 + dy)
+        cv2.line(fr, (int(W / 2 - 110 * k), yy), (int(W / 2 + 110 * k), yy), tuple(int(v * al) for v in GOLD_BGR), 3, cv2.LINE_AA)
+
+    def rows(self, fr, s, t, dy, al):
+        """numbers — ірі сандар, list — нөмірленген тізім; әр жол өз сөзі айтылғанда жанады."""
+        big = s["kind"] == "numbers"
+        for i, it in enumerate(s["sc"]["items"]):
+            y = 540 + i * 182 + dy
+            k = M.ease((t - it["_t"] + 0.1) / 0.45)
+
+            def make(on, it=it):
+                img = Image.new("RGBA", (860, 170), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                col = (242, 183, 58)
+                d.rounded_rectangle([2, 2, 857, 167], 28, fill=(255, 255, 255, 22 if on else 8), outline=col + (230 if on else 50,), width=3)
+                f1, f2 = font(100 if big else 92, 800), font(46 if big else 52, 700)
+                d.text((190 if big else 85, 85), it["num"], font=f1, fill=col + (255 if on else 60,), anchor="mm")
+                d.text((390 if big else 165, 85), it["label"], font=f2, fill=(255, 255, 255, 255 if on else 60), anchor="lm")
+                return img
+            self.blend(fr, self.cached(s, ("r0", i), lambda: make(False)), 110, y, al * (1 - k))
+            self.blend(fr, self.cached(s, ("r1", i), lambda: make(True)), 110, y, al * k)
+
     def punch(self, s, t):
         ks = [w["s"] for i, w in enumerate(s["items"]) if (w.get("a") or i in s["hl"]) and w["s"] <= t]
         if not ks:
             return 1.0, None
-        return 1 + 0.09 * math.exp(-(t - ks[-1]) * 7), t - ks[-1]
+        return 1 + (0.03 if self.calm else 0.09) * math.exp(-(t - ks[-1]) * 7), t - ks[-1]
 
     def add_scaled(self, fr, lay, cx, cy, alpha, sc=1.0):
         if abs(sc - 1) > 0.004:
@@ -542,34 +610,42 @@ class Renderer:
         if self.wm:
             self.blend(fr, self.wm, 60, 1530, 1.0)
         kind = s["kind"]
+        plan_calm = self.calm
         if kind == "hook":
             shown = max(1, sum(1 for w in s["items"] if w["s"] <= t + 0.03))
             im = self.cached(s, ("hook", shown), lambda: text_block(s["items"], shown, 84, 880))
             self.blend(fr, im, (W - im[1].shape[1]) / 2, 330 + dy, al)
             top = 330 + im[1].shape[0]
             if sc.get("label"):
-                lb = self.cached(s, "label", lambda: mono_label(sc["label"], 30, (255, 110, 100) if sc["label"].startswith("✕") else (242, 183, 58)))
+                lb = self.cached(s, "label", lambda: mono_label(sc["label"], 38 if plan_calm else 30, (255, 110, 100) if sc["label"].startswith("✕") else (242, 183, 58)))
                 self.blend(fr, lb, (W - lb[1].shape[1]) / 2, top + 30, al * M.ease((t - s["kw_t"]) / 0.3))
             lay = self.icon(sc["icon"], 520, st + 0.1, t, 1.2, t_red=s["kw_t"])
             pk, since = self.punch(s, t)
+            rc = GOLD_BGR if self.calm else RED_BGR
             fl = 8 * math.sin(t * 2.2)
             self.add_scaled(fr, lay, W / 2, top + 330 + dy + fl, al, pk)
-            self.ring(fr, W / 2, top + 330, 330, t - s["kw_t"], RED_BGR, 0.8)
-            self.ring(fr, W / 2, top + 330, 260, t - s["kw_t"] - 0.15, RED_BGR, 0.8)
+            self.ring(fr, W / 2, top + 330, 330, t - s["kw_t"], rc, 0.8)
+            self.ring(fr, W / 2, top + 330, 260, t - s["kw_t"] - 0.15, rc, 0.8)
+        elif kind in ("numbers", "list"):
+            self.title(fr, s, t, 340, dy, al)
+            self.rows(fr, s, t, dy, al)
+            self.subtitles(fr, s, t, 1290, al)
         elif kind == "say":
+            self.title(fr, s, t, 330, dy, al)
             if sc.get("label"):
                 lb = self.cached(s, "label", lambda: mono_label(sc["label"], 30))
                 self.blend(fr, lb, (W - lb[1].shape[1]) / 2, 430 + dy, al)
                 cv2.line(fr, (int(W / 2 - 60), 485 + int(dy)), (int(W / 2 + 60), 485 + int(dy)),
                          tuple(int(v * 0.6 * al) for v in GOLD_BGR), 2, cv2.LINE_AA)
-            lay = self.icon(sc["icon"], 560, st + 0.05, t, 1.3)
+            cy, isz = (870, 500) if sc.get("title") else (800, 560)
+            lay = self.icon(sc["icon"], isz, st + 0.05, t, 1.3)
             breathe = 0.85 + 0.15 * math.sin((t - st) * 2.4) if t - st > 1.3 else 1.0
             pk, since = self.punch(s, t)
             fl = 10 * math.sin((t - st) * 2.0)
-            self.add_scaled(fr, lay, W / 2, 800 + dy + fl, al * breathe, pk)
-            self.ring(fr, W / 2, 800, 380, since)
+            self.add_scaled(fr, lay, W / 2, cy + dy + fl, al * breathe, pk)
+            self.ring(fr, W / 2, cy, 380, since)
             if t - st > 1.0:
-                self.orbit(fr, W / 2, 800, 360, t, al * M.ease((t - st - 1.0) / 0.5))
+                self.orbit(fr, W / 2, cy, 360, t, al * M.ease((t - st - 1.0) / 0.5))
             if sc["icon"] == "link" and t - st > 1.2:  # мәлімет ағыны
                 for k in range(6):
                     u = ((t - st) * 0.6 + k / 6) % 1.0
@@ -582,6 +658,7 @@ class Renderer:
             self.subtitles(fr, s, t, 1270, al)
         elif kind in ("features", "places"):
             its = sc["items"]
+            self.title(fr, s, t, 340, dy, al)
             if kind == "features":
                 size = 220
                 pos = [(230, 620), (540, 620), (850, 620), (385, 930), (695, 930)]
@@ -593,14 +670,14 @@ class Renderer:
                 y2 = y + dy
                 if not on:
                     self.add(fr, self.icon(it["icon"], size, 0, 0, dim=True), x, y2, al)
-                    lab = self.cached(s, ("lab0", it["label"]), lambda it=it: mono_label(it["label"], 24, (255, 255, 255), 0.1, 80))
+                    lab = self.cached(s, ("lab0", it["label"]), lambda it=it: mono_label(it["label"], 32 if sc.get("title") else 24, (255, 255, 255), 0.1, 80))
                 else:
                     pop = M.ease((t - it["_t"] + 0.1) / 0.3)
                     bnc = 1 + 0.16 * math.exp(-(t - it["_t"]) * 6) * math.cos((t - it["_t"]) * 14) if t > it["_t"] else 1.0
                     fl = 6 * math.sin(t * 2.4 + x * 0.01)
                     self.add_scaled(fr, self.icon(it["icon"], size, it["_t"] - 0.1, t, 0.6), x, y2 - (1 - pop) * 20 + fl, al, bnc)
                     self.ring(fr, x, y2, size * 0.75, t - it["_t"])
-                    lab = self.cached(s, ("lab1", it["label"]), lambda it=it: mono_label(it["label"], 24, (242, 183, 58), 0.1))
+                    lab = self.cached(s, ("lab1", it["label"]), lambda it=it: mono_label(it["label"], 32 if sc.get("title") else 24, (242, 183, 58), 0.1))
                 lw_ = lab[1].shape[1]
                 if lw_ > size + 10 and " " in it["label"]:  # ұзын жазу — екі жол
                     a, b = it["label"].rsplit(" ", 1)
@@ -635,15 +712,18 @@ class Renderer:
                 self.ring(fr, W / 2, by, 300, (t - st - 1.0) % 1.3, GOLD_BGR, 1.1)
             self.blend(fr, (rgb2, a2), (W - sz[0]) / 2, by - sz[1] / 2, al * pk)
             bounce = abs(math.sin((t - st) * 4.0)) * 20
-            ar = draw_icon([(p, "g", 1.0) for p in _arrow(0.5, 0.1, 0.5, 0.9, 0.3)], 120, 1.0, lw=9)
-            self.add(fr, ar, W / 2, by + 150 + bounce, al * pk)
+            if sc.get("icon"):
+                self.add(fr, self.icon(sc["icon"], 190, st + 0.9, t, 0.8), W / 2, by + 215 + bounce * 0.4, al * pk)
+            ar = None if sc.get("icon") else draw_icon([(p, "g", 1.0) for p in _arrow(0.5, 0.1, 0.5, 0.9, 0.3)], 120, 1.0, lw=9)
+            if ar is not None:
+                self.add(fr, ar, W / 2, by + 150 + bounce, al * pk)
             self.subtitles(fr, s, t, 1270, al)
         return self.fx(fr, t)
 
     def fx(self, fr, t):
         """Хук эффектілері: басында және маңызды сөзде жарқыл + сілкініс."""
         h0 = self.scenes[0]
-        if h0["kind"] != "hook":
+        if h0["kind"] != "hook" or self.calm:
             return fr
         for t0, amp, fl in ((0.0, 0, 0.55), (h0["kw_t"], 20, 0.45)):
             d = t - t0
@@ -656,6 +736,22 @@ class Renderer:
                     mt = np.float32([[1, 0, e * math.sin(d * 75)], [0, 1, e * 0.6 * math.cos(d * 60)]])
                     fr = cv2.warpAffine(fr, mt, (W, H), borderMode=cv2.BORDER_REFLECT)
         return fr
+
+
+def render_cover(plan, tl, out):
+    """Обложка: plan["cover"] = {"title": "... *маңызды* ...", "icon"}."""
+    r = Renderer(dict(plan, chips=[], watermark=plan.get("watermark")), tl)
+    cv = plan["cover"]
+    r.scenes[0]["sc"] = dict(r.scenes[0]["sc"], bg=cv.get("bg", "charcoal"))
+    fr = r.background(0.0)
+    its = []
+    for m_ in re.finditer(r"\*([^*]+)\*|(\S+)", cv["title"]):
+        its += [{"w": w, "a": bool(m_.group(1))} for w in (m_.group(1) or m_.group(2)).split()]
+    r.add(fr, draw_icon(icon_strokes(cv["icon"]), 560, 1.0, lw=9), W / 2, 690)
+    im = to_rgba(text_block(its, 99, 140, 900))
+    r.blend(fr, im, (W - im[1].shape[1]) / 2, 1040)
+    cv2.imencode(".jpg", fr, [cv2.IMWRITE_JPEG_QUALITY, 94])[1].tofile(out)
+    return out
 
 
 # ---------------------------------------------------------------- фон музыкасы (жұмсақ pad)
