@@ -13,6 +13,8 @@ art түрлері:
   {"type": "stamp", "icon": "code", "t": "КОД", "stamp": "КЕРЕК ЕМЕС"}
   {"type": "button", "t": "Подробнее"}                — батырма + көрсеткі
 icon: code, chat, clapper, folder, robot, browser, app, phone, star
+      авто (avto_icons.py): car, seat, heat, coin, gearbox, chip, foot, fuel, snow, calm, sound, brake, screen,
+      paint, hub, spring, wire, pump, shield, search
 "at": сол сөз айтылғанда карточка шығады (сөздің басы жеткілікті).
 """
 import math, os, random
@@ -127,7 +129,13 @@ WORDS = ("жаңа өмір қала тарих ғылым білім жаста
 HEADS = ["ҒЫЛЫМ", "СПОРТ", "ӨНЕР ЖӘНЕ", "ТЕХНИКА", "ӨМІР", "ҚАЛА ТЫНЫСЫ", "РАСЫ", "ЖАҢАЛЫҚ", "МӘДЕНИЕТ"]
 
 
-def newspaper_bg(path):
+WORDS_RU = ("новый жизнь город история знание наука молодёжь труд страна деревня школа культура искусство спорт "
+            "сегодня завтра день год человек общество книга дорога степь гора река мир работа рынок "
+            "водитель собрание сведения сообщает редакция новости управление").split()
+HEADS_RU = ["ДОРОГИ", "СПОРТ", "РЫНОК", "ТЕХНИКА", "ГОРОД", "АВТО", "ОБЩЕСТВО", "НОВОСТИ", "КУЛЬТУРА"]
+
+
+def newspaper_bg(path, words=WORDS, heads=HEADS):
     if os.path.exists(path):
         return Image.open(path).convert("RGB")
     rng = random.Random(11)
@@ -142,7 +150,7 @@ def newspaper_bg(path):
         d = ImageDraw.Draw(cl)
         y = 12
         if rng.random() < 0.5:
-            d.text((12, y), rng.choice(HEADS), font=fh, fill=(40, 38, 34, 255))
+            d.text((12, y), rng.choice(heads), font=fh, fill=(40, 38, 34, 255))
             y += 42
         cols = 2 if w > 300 else 1
         cw = (w - 24 - 10 * (cols - 1)) // cols
@@ -160,7 +168,7 @@ def newspaper_bg(path):
             while yy < h - 18:
                 line = ""
                 while ft.getlength(line + " w") < cw - 10:
-                    line += " " + rng.choice(WORDS)
+                    line += " " + rng.choice(words)
                 d.text((x0, yy), line.strip(), font=ft, fill=(72, 68, 62, 255))
                 yy += 18
         cl = cl.rotate(rng.uniform(-6, 6), resample=Image.BICUBIC, expand=True)
@@ -252,6 +260,9 @@ def ransom_letters(text, px=120, seed=3, maxw=860):
 
 # ---------------------------------------------------------------- иконкалар
 def icon(name, s=150):
+    import avto_icons
+    if name in avto_icons.ICONS:
+        return avto_icons.draw(name, s)
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     k = s / 150.0
@@ -320,7 +331,7 @@ def icon(name, s=150):
     return img
 
 
-def card(ic, title, sub=None, seed=5, w=300, h=300, color=(222, 217, 205)):
+def card(ic, title, sub=None, seed=5, w=300, h=300, color=(222, 217, 205), sub_k=0.075):
     pp, pad = paper(w, h, color, seed, amp=3, grain=4)
     d = ImageDraw.Draw(pp)
     isz = int(h * 0.46)
@@ -330,7 +341,7 @@ def card(ic, title, sub=None, seed=5, w=300, h=300, color=(222, 217, 205)):
         f = oswald(f.size - 3)
     d.text((pad + w / 2, pad + h * 0.66), title, font=f, fill=INK + (255,), anchor="mm")
     if sub:
-        fs = font("Rubik", int(h * 0.075), 700)
+        fs = font("Rubik", int(h * sub_k), 700)
         while fs.getlength(sub.upper()) > w - 30:
             fs = font("Rubik", fs.size - 2, 700)
         d.text((pad + w / 2, pad + h * 0.82), sub.upper(), font=fs, fill=(60, 56, 52, 255), anchor="mm")
@@ -382,14 +393,14 @@ def sdisp(w):
     return M.disp(w.rstrip("—–")) or w
 
 
-def subtitle(items, shown):
+def subtitle(items, shown, maxw=760):
     """Қолжазба субтитр қағаз жолақта: айтылған сөз — қою, келесі — бозғыл, маңызды — қызыл."""
     px = 70
     while True:
         f = hand(px)
         sp = f.getlength(" ")
         tw = sum(f.getlength(sdisp(it["w"])) for it in items) + sp * (len(items) - 1)
-        if tw <= 760 or px <= 46:
+        if tw <= maxw or px <= 46:
             break
         px -= 4
     w, h = int(tw + 70), int(px * 1.4)
@@ -440,12 +451,16 @@ class KollazhRenderer:
         self.plan, self.tl = plan, tl
         self.scenes = list(zip(plan["scenes"], tl["scenes"]))
         os.makedirs(".matin", exist_ok=True)
-        bg = newspaper_bg(os.path.join(".matin", "kollazh_bg.jpg"))
+        if plan.get("lang") == "ru":
+            bg = newspaper_bg(os.path.join(".matin", "kollazh_bg_ru.jpg"), WORDS_RU, HEADS_RU)
+        else:
+            bg = newspaper_bg(os.path.join(".matin", "kollazh_bg.jpg"))
         self.bg = np.asarray(bg)[:, :, ::-1].copy()
         self.cache = {}
         self.chunks = []
+        self.sub_w = plan.get("theme", {}).get("sub_w", 760)
         for sc, t in self.scenes:
-            self.chunks.append(chunks(t["words"]))
+            self.chunks.append(chunks(t["words"], 3, 21) if self.sub_w < 760 else chunks(t["words"]))
         self.dur = tl["dur"]
 
     def C(self, key, maker):
@@ -532,7 +547,7 @@ class KollazhRenderer:
                 nxt = chs[ci + 1]["s"] if ci + 1 < len(chs) else 1e9
                 if ch["s"] - 0.05 <= t < min(max(ch["e"], ch["s"] + 0.6) + 0.25, nxt - 0.03):
                     shown = max(1, sum(1 for w in ch["items"] if w["s"] <= t + 0.04))
-                    im = self.C(("sub", k, ci, shown), lambda ch=ch, shown=shown: subtitle(ch["items"], shown))
+                    im = self.C(("sub", k, ci, shown), lambda ch=ch, shown=shown: subtitle(ch["items"], shown, self.sub_w))
                     p = ease((t - ch["s"] + 0.05) / 0.14)
                     self.blend(fr, im, W / 2, Y + SH - 150 + (1 - p) * 20 + oy, p)
 
@@ -555,7 +570,17 @@ class KollazhRenderer:
         elif typ in ("cards", "link"):
             items = art["items"]
             n = len(items)
-            if n == 4:
+            big = art.get("size") == "big"  # ірі карточка: 3 — пирамида, 2 — кең
+            if big and n == 3:
+                cw, ch = 400, 340
+                pos = [(-215, -165), (215, -165), (0, 205)]
+            elif big and n == 2:
+                cw, ch = 400, 440
+                pos = [(-215, 20), (215, 20)]
+            elif big and n == 4:
+                cw, ch = 400, 340
+                pos = [(-215, -165), (215, -165), (-215, 205), (215, 205)]
+            elif n == 4:
                 cw, ch = 330, 300
                 pos = [(-185, -165), (185, -165), (-185, 175), (185, 175)]
             elif n == 3:
@@ -572,7 +597,8 @@ class KollazhRenderer:
                 d0 = st + 0.3 + i * 0.45
                 t0 = self.word_time(k, it["at"], d0) - 0.1 if it.get("at") else d0
                 times.append(t0)
-                c = self.C(("card", k, i), lambda it=it, i=i: card(it["icon"], it["t"], it.get("s"), 200 + k * 10 + i, cw, ch))
+                c = self.C(("card", k, i), lambda it=it, i=i: card(it["icon"], it["t"], it.get("s"), 200 + k * 10 + i, cw, ch,
+                                                              sub_k=0.105 if big else 0.075))
                 p = back((t - t0) / 0.4)
                 if p > 0:
                     self.blend(fr, c, W / 2 + pos[i][0], cy + pos[i][1] + (1 - p) * 40, M.clamp(p * 3, 0, 1),
@@ -720,3 +746,13 @@ class KollazhRenderer:
         dy = (1 - p) * (H - Y + 40)
         self.draw_scene(fr, cur, t, dy, subs=p >= 0.95)
         return fr
+
+
+def render_cover(plan, out):
+    """plan["cover"] = сахна (ransom/label, art, note) -> 1080x1920 обложка."""
+    sc = dict(plan["cover"])
+    r = KollazhRenderer(dict(plan, scenes=[sc]), {"dur": 9, "scenes": [{"s": 0.0, "e": 9.0, "speech_e": 9.0, "words": []}]})
+    fr = r.bg[80:80 + H, 80:80 + W].copy()
+    r.draw_scene(fr, 0, 8.0, 0, subs=False)
+    Image.fromarray(fr[:, :, ::-1]).save(out, quality=94)
+    return out

@@ -20,11 +20,25 @@ PIPER_MODEL = "kk_KZ-issai-high"
 PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/kk/kk_KZ/issai/high/"
 SAMPLE = "Сәлем! Бұл менің дауысым. Телефонмен монтаж жасауды бірге үйренейік."
 GAP, LEAD, TAIL = 0.35, 0.25, 1.6
+# қазақша емес дауыстар (GitHub релизі): voice.model арқылы таңдалады
+SHERPA_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-%s.tar.bz2"
+INLINE = re.compile(r"\{([^|}]*)\|([^}]*)\}")  # {474|четыреста семьдесят четыре}: экранда | дауыста
 
 
 # ---------------------------------------------------------------- дауыс
 def piper_paths():
     os.makedirs(PIPER_DIR, exist_ok=True)
+    if not PIPER_MODEL.startswith("kk_"):
+        m = os.path.join(PIPER_DIR, PIPER_MODEL + ".onnx")
+        if not os.path.exists(m) or not os.path.exists(m + ".json"):
+            import io, tarfile
+            print("дауыс моделі жүктелуде: " + PIPER_MODEL)
+            raw = urllib.request.urlopen(SHERPA_URL % PIPER_MODEL, timeout=300).read()
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:bz2") as tf:
+                for suf in (".onnx.json", ".onnx"):
+                    data = tf.extractfile("vits-piper-%s/%s%s" % (PIPER_MODEL, PIPER_MODEL, suf)).read()
+                    open(os.path.join(PIPER_DIR, PIPER_MODEL + suf), "wb").write(data)
+        return m, m + ".json"
     m = os.path.join(PIPER_DIR, PIPER_MODEL + ".onnx")
     c = m + ".json"
     for path, url in ((m, PIPER_URL + PIPER_MODEL + ".onnx"), (c, PIPER_URL + PIPER_MODEL + ".onnx.json")):
@@ -64,6 +78,48 @@ def tts_piper(text, out_wav, speaker=0, speed=1.0):
     with wave.open(out_wav, "wb") as wf:
         v.synthesize_wav(text, wf, syn_config=cfg)
     return None  # сөз уақыты кейін есептеледі
+
+
+def tts_piper_timed(marked, out_wav, speaker=0, speed=1.0, pause=0.22):
+    """Сөйлемдеп оқиды: сөз уақыты нақты сөйлем ұзақтығына сүйенеді. {экран|дауыс} белгісін түсінеді."""
+    import numpy as np
+    from piper import SynthesisConfig
+    v, _ = piper_voice()
+    cfg = SynthesisConfig(speaker_id=int(speaker) or None, length_scale=1.0 / float(speed or 1.0))
+    toks = INLINE.sub(lambda m: "{%s|%s}" % (m.group(1), m.group(2).replace(" ", "~")), marked).split()
+    pairs = [(INLINE.sub(r"\1", x), INLINE.sub(r"\2", x).replace("~", " ")) for x in toks]
+    sents, cur = [], []
+    for p in pairs:
+        cur.append(p)
+        if p[0][-1:] in ".?!…":
+            sents.append(cur)
+            cur = []
+    if cur:
+        sents.append(cur)
+    words, parts, t, sr = [], [], 0.0, v.config.sample_rate
+    for k, sn in enumerate(sents):
+        a = np.concatenate([c.audio_float_array for c in v.synthesize(" ".join(p[1] for p in sn), syn_config=cfg)])
+        loud = np.where(np.abs(a) > 0.02)[0]  # шеттегі тыныштықты кесу
+        if len(loud):
+            a = a[max(0, loud[0] - int(0.04 * sr)):loud[-1] + int(0.08 * sr)]
+        d = len(a) / sr
+        wt = [len(re.findall("[аеёиоуыэюяәіөүұ]", p[1].lower())) + 0.4 + (0.9 if p[1][-1:] in ",:;" else 0) for p in sn]
+        x, tot = t, sum(wt)
+        for p, w in zip(sn, wt):
+            words.append({"w": p[0], "s": x, "e": x + w / tot * d - 0.02})
+            x += w / tot * d
+        parts.append(a)
+        t += d
+        if k + 1 < len(sents):
+            parts.append(np.zeros(int(pause * sr), np.float32))
+            t += int(pause * sr) / sr
+    y = np.concatenate(parts)
+    with wave.open(out_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((np.clip(y * 0.85, -1, 1) * 32767).astype(np.int16).tobytes())
+    return words
 
 
 def tts_eleven(text, out_wav, voice_id, model="eleven_v3", speed=1.0):
@@ -213,17 +269,22 @@ def cmd_voice(a):
         if plan.get("look") == "altyn" or vc.get("split") == "sentences":
             return voice_from_file_sent(plan, wd, vc)
         return voice_from_file(plan, wd, vc)
+    global PIPER_MODEL
+    if eng == "piper":
+        PIPER_MODEL = vc.get("model", PIPER_MODEL)
     t, scenes, wavs = LEAD, [], []
     for i, sc in enumerate(plan["scenes"]):
         wp = os.path.join(wd, "scene%02d.wav" % i)
         txt = strip_stars(sc.get("speak") or sc.get("tts") or sc["text"])  # speak/tts: дауысқа арналған оқылуы (Claude → Клод)
         if eng == "elevenlabs":
             heard = tts_eleven(txt, wp, vc["voice_id"], vc.get("model", "eleven_v3"), vc.get("speed", 1.0))
+        elif not PIPER_MODEL.startswith("kk_"):
+            heard = tts_piper_timed(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0))
         else:
             heard = tts_piper(txt, wp, vc.get("speaker", 0), vc.get("speed", 1.0))
         dur, sr = wav_info(wp)
         tmpf = os.path.join(wd, "t.txt")
-        open(tmpf, "w", encoding="utf-8").write(sc["text"])
+        open(tmpf, "w", encoding="utf-8").write(INLINE.sub(r"\1", sc["text"]))
         ws = word_times(M.read_text(tmpf), wp, dur, plan.get("lang", "kk"), heard)
         hold = TAIL if sc.get("kind") == "cta" else 0.0
         scenes.append({"i": i, "s": round(t, 3), "e": round(t + dur + hold, 3), "speech_e": round(t + dur, 3),
@@ -725,7 +786,8 @@ def cmd_raskadrovka(a):
     r = make_renderer(plan, tl)
     frames, labels = [], []
     for sc, t in zip(plan["scenes"], tl["scenes"]):
-        for tt in (t["s"] + (t["speech_e"] - t["s"]) * 0.8,):
+        kz = plan.get("theme", {}).get("style") == "kollazh"  # коллаж: барлық карточка шыққан сәт
+        for tt in (t["speech_e"] - 0.02 if kz else t["s"] + (t["speech_e"] - t["s"]) * 0.8,):
             fr = r.frame(tt)
             M.guides(fr)
             frames.append(fr)
@@ -789,6 +851,11 @@ def cmd_render(a):
 
 
 def cmd_oblozhka(a):
+    if M.jload(a.plan).get("theme", {}).get("style") == "kollazh":
+        import kollazh
+        plan, name, wd = load_plan(a.plan)
+        print("обложка: " + kollazh.render_cover(plan, os.path.join("Дайын", name + "_обложка.jpg")))
+        return
     plan, name, wd, tl = load_all(a.plan)
     import tech
     os.makedirs(M.DIRS["out"] if "out" in M.DIRS else "Дайын", exist_ok=True)
